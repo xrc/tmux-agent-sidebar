@@ -13,8 +13,17 @@ use notifications::notification_settings;
 // ─── hook subcommand ────────────────────────────────────────────────────────
 
 pub(crate) fn cmd_hook(args: &[String]) -> i32 {
-    let agent_name = args.first().map(|s| s.as_str()).unwrap_or("");
+    let mut agent_name = args.first().map(|s| s.as_str()).unwrap_or("");
     let event_name = args.get(1).map(|s| s.as_str()).unwrap_or("");
+
+    // Grok Build injects GROK_* on every hook process. When present, the
+    // session is Grok even if a Claude-compat registration hardcodes
+    // `hook.sh claude <event>` — re-label so the pane never flips to
+    // "claude" mid-session. Prefer the Grok adapter for parse as well
+    // (camelCase payloads).
+    if grok_hook_env_present() {
+        agent_name = crate::tmux::GROK_AGENT;
+    }
 
     if agent_name.is_empty() || event_name.is_empty() {
         return 0;
@@ -35,6 +44,12 @@ pub(crate) fn cmd_hook(args: &[String]) -> i32 {
     };
 
     handle_event(&pane, agent_name, event)
+}
+
+fn grok_hook_env_present() -> bool {
+    ["GROK_SESSION_ID", "GROK_HOOK_EVENT", "GROK_WORKSPACE_ROOT"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
 }
 
 // ─── event handler ──────────────────────────────────────────────────────────

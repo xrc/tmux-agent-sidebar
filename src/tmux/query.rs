@@ -267,16 +267,21 @@ fn parse_pane_fields_with_processes(
     let current_command = parts[pane_line_field::PANE_CURRENT_COMMAND].as_str();
     let pane_pid: Option<u32> = parts[pane_line_field::PANE_PID].parse().ok();
 
-    // Codex / OpenCode panes can leave stale tmux metadata behind after the
-    // agent exits and the pane falls back to the user's shell. Neither
-    // agent exposes a reliable "process exit" hook (Codex has no such
-    // hook, OpenCode runs under Bun where `process.on("exit")` does not
-    // fire our handlers), so the Rust polling side must own teardown:
-    // wipe pane options + activity log the first poll after the agent
-    // is gone. Subsequent polls short-circuit at the `AgentType::from_label`
-    // check above once `@pane_agent` has been cleared. Claude is excluded
-    // because its SessionEnd hook drives cleanup instead.
-    if matches!(agent, AgentType::Codex | AgentType::OpenCode) && is_shell_command(current_command)
+    // Codex / OpenCode / Grok panes can leave stale tmux metadata behind after
+    // the agent exits and the pane falls back to the user's shell. These
+    // agents do not always expose a reliable "process exit" hook path that
+    // the sidebar can trust for teardown (Codex has no such hook, OpenCode
+    // runs under Bun where `process.on("exit")` does not fire our handlers,
+    // Grok has SessionEnd but we still process-check as a safety net), so
+    // the Rust polling side must own teardown: wipe pane options + activity
+    // log the first poll after the agent is gone. Subsequent polls
+    // short-circuit at the `AgentType::from_label` check above once
+    // `@pane_agent` has been cleared. Claude is excluded because its
+    // SessionEnd hook drives cleanup instead.
+    if matches!(
+        agent,
+        AgentType::Codex | AgentType::OpenCode | AgentType::Grok
+    ) && is_shell_command(current_command)
     {
         let agent_still_alive = pane_pid
             .and_then(|pid| {
@@ -297,9 +302,10 @@ fn parse_pane_fields_with_processes(
         parts[pane_line_field::PANE_CURRENT_PATH].to_string()
     };
 
-    // Claude: read permission_mode from hook-set tmux variable.
-    // Codex / OpenCode: no permission_mode in hooks, keep the default.
-    let permission_mode = if agent == AgentType::Claude {
+    // Claude / Grok: read permission_mode from hook-set tmux variable.
+    // Codex / OpenCode: no permission_mode in hooks (Codex is inferred from
+    // process args later), keep the default here.
+    let permission_mode = if matches!(agent, AgentType::Claude | AgentType::Grok) {
         PermissionMode::from_label(&parts[pane_line_field::PERMISSION_MODE])
     } else {
         PermissionMode::Default
@@ -444,8 +450,12 @@ fn pane_output_needs_process_snapshot(all_panes_output: &str) -> bool {
             return false;
         }
         let pane_fields = &parts[session_line_field::PANE_LINE_OFFSET..];
-        AgentType::from_label(&pane_fields[pane_line_field::AGENT])
-            .is_some_and(|agent| matches!(agent, AgentType::Codex | AgentType::OpenCode))
+        AgentType::from_label(&pane_fields[pane_line_field::AGENT]).is_some_and(|agent| {
+            matches!(
+                agent,
+                AgentType::Codex | AgentType::OpenCode | AgentType::Grok
+            )
+        })
     })
 }
 

@@ -3,6 +3,7 @@
 .DS_Store
 .worktrees
 .claude/*.lock
+.lavish/
 dist
 .astro
 node_modules

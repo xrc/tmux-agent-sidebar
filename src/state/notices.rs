@@ -132,6 +132,7 @@ impl AppState {
                 vec![
                     crate::tmux::CLAUDE_AGENT.to_string(),
                     crate::tmux::CODEX_AGENT.to_string(),
+                    crate::tmux::GROK_AGENT.to_string(),
                 ],
                 &resolved_hook.path,
                 load_config,
@@ -151,8 +152,8 @@ impl AppState {
             .map(|t| t.agent.as_str())
     }
 
-    /// Copy the LLM setup prompt for the given agent (`claude` / `codex`)
-    /// to every clipboard-reachable surface: `arboard` for the local OS
+    /// Copy the LLM setup prompt for the given agent (`claude` / `codex` /
+    /// `grok`) to every clipboard-reachable surface: `arboard` for the local OS
     /// clipboard, `tmux set-buffer` for the tmux paste buffer, and a
     /// queued OSC 52 escape (flushed by the main loop) for upstream
     /// terminals over SSH. Returns true only when at least one *verifiable*

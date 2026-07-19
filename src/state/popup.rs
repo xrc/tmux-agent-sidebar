@@ -181,6 +181,11 @@ impl AppState {
         if self.is_notices_popup_open() {
             self.close_notices_popup();
         } else {
+            // Re-scan hook configs when the popup opens so installing or
+            // fixing hooks (e.g. `make hooks-grok`) clears the warning
+            // without requiring a full sidebar restart. Startup still
+            // primes notices in `app::setup::init_state`.
+            self.refresh_notices();
             self.popup = PopupState::Notices { area: None };
         }
     }

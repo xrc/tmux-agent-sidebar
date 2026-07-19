@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Thin wrapper: delegates to the Rust binary. Called by Claude Code /
-# Codex hooks (settings.json).
+# Codex / Grok hooks (settings.json / hooks/*.json).
 #
 # Why this file exists even though `tmux-agent-sidebar setup` can emit
 # absolute binary paths:
@@ -40,4 +40,37 @@ elif command -v tmux-agent-sidebar &>/dev/null; then
 else
   exit 0
 fi
+
+# Grok Build TUI loads Claude Code hooks for compatibility (see
+# [compat.claude] hooks). Those registrations hardcode `hook.sh claude
+# <event>`, so a Grok pane would be labeled "claude" and flip between
+# claude/grok when both hook sets fire. Grok always injects GROK_* env
+# vars on hook processes — when any of them is set, force agent=grok
+# and keep the event name from argv (or map from GROK_HOOK_EVENT).
+if [ -n "${GROK_SESSION_ID:-}${GROK_HOOK_EVENT:-}${GROK_WORKSPACE_ROOT:-}" ]; then
+  event="${2:-}"
+  if [ -z "$event" ] && [ -n "${GROK_HOOK_EVENT:-}" ]; then
+    # GROK_HOOK_EVENT is snake_case (e.g. post_tool_use); convert to the
+    # kebab external names the binary expects (activity-log for PostToolUse).
+    case "$GROK_HOOK_EVENT" in
+      session_start) event="session-start" ;;
+      session_end) event="session-end" ;;
+      user_prompt_submit) event="user-prompt-submit" ;;
+      notification) event="notification" ;;
+      stop) event="stop" ;;
+      stop_failure) event="stop-failure" ;;
+      permission_denied) event="permission-denied" ;;
+      subagent_start) event="subagent-start" ;;
+      subagent_stop|subagent_end) event="subagent-stop" ;;
+      post_tool_use) event="activity-log" ;;
+      *) event=$(printf '%s' "$GROK_HOOK_EVENT" | tr '_' '-') ;;
+    esac
+  fi
+  if [ -n "$event" ]; then
+    set -- grok "$event"
+  else
+    set -- grok
+  fi
+fi
+
 exec "$BIN" hook "$@"

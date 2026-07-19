@@ -14,6 +14,29 @@ cargo fmt                      # Format code
 cargo fmt --check              # Check formatting (used in CI)
 ```
 
+Optional local helpers (not used by CI):
+
+```bash
+make link-tpm                  # symlink ~/.tmux/plugins/tmux-agent-sidebar → this fork
+make check-link                # verify that symlink points at this checkout
+make test                      # cargo test
+make install                   # link-tpm + release → fork bin/
+make install-grok              # link-tpm + install + write Grok hooks JSON
+make update-main               # fetch hiroppy + merge into local main
+make update-main PUSH_MAIN=1   # same, then push origin main
+make uninstall                 # remove local/dev binary from PLUGIN_DIR/bin
+make uninstall-grok            # remove binary + Grok hooks
+```
+
+**Fork + TPM:** `make install` / `make install-grok` run `link-tpm` first so
+TPM’s plugin path is a symlink to this fork (existing TPM clones are moved to
+`PLUGIN_DIR.bak.<timestamp>`). That keeps `prefix + I` from replacing your
+tree with upstream; re-run `make link-tpm` if TPM ever drops the symlink.
+
+**Sync with hiroppy:** after committing work on a feature branch, run
+`make update-main`, then `git merge main` on the feature branch and
+`make install-grok`.
+
 CI runs `cargo test`, `cargo clippy`, and `cargo fmt --check` on every push/PR.
 
 **Before creating any git commit**, always run `cargo fmt` first to avoid CI formatting failures. This applies to every commit, not just the final one.
@@ -53,7 +76,7 @@ TUI event loop (app::run) → AppState::sync_global_state()
 - **`state.rs` + `state/`** — `AppState` central struct plus topical submodules (`activity`, `session`, `focus`, `scroll`, `pane_runtime`, `layout`, `popup`, `notices`, `timers`, `filter`, `global`, `refresh`, `tab`). All UI is computed from this state.
 - **`app.rs` + `app/`** — TUI orchestration: `setup` (prime `AppState`), `workers` (background git/session/version threads), `input` (keyboard/mouse handling), `render` (per-frame render entry). Split out from `main.rs` so the binary entry point only handles CLI dispatch, signal wiring, and TUI session setup.
 - **`tmux.rs`** — Tmux integration: queries all panes via single `list-panes -a` call, defines `PaneInfo`/`PaneStatus`/`AgentType`/`PermissionMode`/`WorktreeMetadata`.
-- **`adapter/`** — Per-agent hook adapters (`claude`, `codex`, `opencode`). Each exposes a `HOOK_REGISTRATIONS` table binding upstream hook triggers to an internal `AgentEventKind`, plus a `parse()` that maps raw JSON payloads into `AgentEvent`. Single source of truth consumed by the setup wizard, README snippets, and tests.
+- **`adapter/`** — Per-agent hook adapters (`claude`, `codex`, `opencode`, `grok`). Each exposes a `HOOK_REGISTRATIONS` table binding upstream hook triggers to an internal `AgentEventKind`, plus a `parse()` that maps raw JSON payloads into `AgentEvent`. Single source of truth consumed by the setup wizard, README snippets, and tests.
 - **`event.rs` + `event/`** — Internal event layer: `AgentEvent` (pre-extracted fields; handlers never touch raw JSON or agent names), `AgentEventKind` (compile-time enum for hook kinds), `EventAdapter` trait + `resolve_adapter`.
 - **`cli/hook.rs` + `cli/hook/`** — Receives real-time status updates from agent hooks; dispatch in `hook.rs`, with submodules `context` (shared helpers + `AgentContext`), `handlers` (per-event `on_*` handlers), `activity` (activity log writing), `notifications` (desktop notification helpers).
 - **`git.rs`** — Git operations (branch, ahead/behind, PR numbers via `gh` CLI, diff stats). Runs in a background polling thread.

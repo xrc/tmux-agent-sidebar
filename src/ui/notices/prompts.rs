@@ -1,4 +1,4 @@
-use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT};
+use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT, GROK_AGENT};
 
 /// Build the ready-to-paste LLM prompt for the given agent name.
 ///
@@ -15,6 +15,9 @@ use crate::tmux::{CLAUDE_AGENT, CODEX_AGENT};
 ///   has no plugin mechanism upstream. This branch genuinely needs the
 ///   running executable path, so it returns `None` if `current_exe()`
 ///   cannot be resolved.
+/// - **Grok**: emits a `setup grok` prompt that writes hooks under
+///   `~/.grok/hooks/tmux-agent-sidebar.json` (Grok discovers `*.json` in
+///   that directory). Also needs the running executable path.
 ///
 /// Returns `None` for unknown agents.
 pub(crate) fn prompt_for_agent(agent: &str) -> Option<String> {
@@ -39,6 +42,18 @@ pub(crate) fn prompt_for_agent(agent: &str) -> Option<String> {
                  Add these hooks to ~/.codex/hooks.json. If hooks already \
                  exist, merge them without making destructive changes. Restart \
                  Codex after changing config.toml so the feature flag takes effect."
+            ))
+        }
+        GROK_AGENT => {
+            let exe_path =
+                crate::cli::setup::shell_quote(&std::env::current_exe().ok()?.to_string_lossy());
+            Some(format!(
+                "Run {exe_path} setup grok. Save the emitted JSON to \
+                 ~/.grok/hooks/tmux-agent-sidebar.json (create ~/.grok/hooks/ \
+                 if needed). Do not reuse Claude Code settings hooks for Grok — \
+                 they hardcode agent \"claude\" and expect different payload \
+                 field names. Reload hooks in Grok with /hooks then press r, \
+                 or restart the Grok session so the new file is loaded."
             ))
         }
         _ => None,
@@ -240,6 +255,25 @@ mod tests {
         // Defensive: an empty HOME (set but blank) must not collapse
         // every absolute path to `~/...`.
         assert_eq!(tildify_with_home("/Users/alice/x", ""), "/Users/alice/x");
+    }
+
+    #[test]
+    fn prompt_for_agent_grok_uses_running_executable_path() {
+        let exe = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let grok = prompt_for_agent("grok").unwrap();
+        assert!(
+            grok.contains(&exe),
+            "grok prompt missing current_exe path: {grok}"
+        );
+        assert!(grok.contains("setup grok"));
+        assert!(grok.contains("~/.grok/hooks/tmux-agent-sidebar.json"));
+        assert!(
+            grok.contains("Do not reuse Claude Code settings hooks"),
+            "grok prompt must warn against Claude-compat reuse: {grok}"
+        );
     }
 
     #[test]

@@ -176,6 +176,41 @@ fn snippet_codex_session_start_has_custom_matcher() {
 }
 
 #[test]
+fn snippet_grok_covers_every_registration() {
+    let v = build_agent_snippet("grok", FAKE_HOOK).unwrap();
+    let hooks = v.get("hooks").unwrap().as_object().unwrap();
+    let mut expected_triggers: Vec<&str> = GrokAdapter::HOOK_REGISTRATIONS
+        .iter()
+        .map(|r| r.trigger)
+        .collect();
+    expected_triggers.sort();
+    expected_triggers.dedup();
+    let mut actual_triggers: Vec<&str> = hooks.keys().map(String::as_str).collect();
+    actual_triggers.sort();
+    assert_eq!(actual_triggers, expected_triggers);
+}
+
+#[test]
+fn snippet_grok_session_start_command() {
+    let v = build_agent_snippet("grok", FAKE_HOOK).unwrap();
+    let cmd = v
+        .pointer("/hooks/SessionStart/0/hooks/0/command")
+        .and_then(Value::as_str)
+        .unwrap();
+    assert_eq!(cmd, "bash /fake/hook.sh grok session-start");
+}
+
+#[test]
+fn snippet_grok_post_tool_use_maps_to_activity_log() {
+    let v = build_agent_snippet("grok", FAKE_HOOK).unwrap();
+    let cmd = v
+        .pointer("/hooks/PostToolUse/0/hooks/0/command")
+        .and_then(Value::as_str)
+        .unwrap();
+    assert_eq!(cmd, "bash /fake/hook.sh grok activity-log");
+}
+
+#[test]
 fn snippet_codex_non_session_start_has_empty_matcher() {
     let v = build_agent_snippet("codex", FAKE_HOOK).unwrap();
     for reg in CodexAdapter::HOOK_REGISTRATIONS {
@@ -457,13 +492,13 @@ fn full_output_has_expected_top_level_keys() {
     let agents = v.get("agents").and_then(Value::as_object).unwrap();
     let mut keys: Vec<&str> = agents.keys().map(String::as_str).collect();
     keys.sort();
-    assert_eq!(keys, vec!["claude", "codex"]);
+    assert_eq!(keys, vec!["claude", "codex", "grok"]);
 }
 
 #[test]
 fn full_output_snippet_matches_single_agent_snippet() {
     let full = build_setup_output(FAKE_HOOK);
-    for agent in ["claude", "codex"] {
+    for agent in ["claude", "codex", "grok"] {
         let from_full = full
             .pointer(&format!("/agents/{}/snippet", agent))
             .unwrap_or_else(|| panic!("missing snippet for {}", agent));
@@ -478,6 +513,7 @@ fn full_output_normalized_hooks_count_matches_table() {
     for (agent, table_len) in [
         ("claude", ClaudeAdapter::HOOK_REGISTRATIONS.len()),
         ("codex", CodexAdapter::HOOK_REGISTRATIONS.len()),
+        ("grok", GrokAdapter::HOOK_REGISTRATIONS.len()),
     ] {
         let hooks = full
             .pointer(&format!("/agents/{}/hooks", agent))
@@ -521,6 +557,11 @@ fn full_output_config_paths() {
         full.pointer("/agents/codex/config_path")
             .and_then(Value::as_str),
         Some("~/.codex/hooks.json")
+    );
+    assert_eq!(
+        full.pointer("/agents/grok/config_path")
+            .and_then(Value::as_str),
+        Some("~/.grok/hooks/tmux-agent-sidebar.json")
     );
 }
 
@@ -906,6 +947,185 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
           ]
         }
       }
+    },
+    "grok": {
+      "config_path": "~/.grok/hooks/tmux-agent-sidebar.json",
+      "hooks": [
+        {
+          "command": "bash /fake/hook.sh grok session-start",
+          "event": "session-start",
+          "matcher": null,
+          "trigger": "SessionStart"
+        },
+        {
+          "command": "bash /fake/hook.sh grok session-end",
+          "event": "session-end",
+          "matcher": null,
+          "trigger": "SessionEnd"
+        },
+        {
+          "command": "bash /fake/hook.sh grok user-prompt-submit",
+          "event": "user-prompt-submit",
+          "matcher": null,
+          "trigger": "UserPromptSubmit"
+        },
+        {
+          "command": "bash /fake/hook.sh grok notification",
+          "event": "notification",
+          "matcher": null,
+          "trigger": "Notification"
+        },
+        {
+          "command": "bash /fake/hook.sh grok stop",
+          "event": "stop",
+          "matcher": null,
+          "trigger": "Stop"
+        },
+        {
+          "command": "bash /fake/hook.sh grok stop-failure",
+          "event": "stop-failure",
+          "matcher": null,
+          "trigger": "StopFailure"
+        },
+        {
+          "command": "bash /fake/hook.sh grok permission-denied",
+          "event": "permission-denied",
+          "matcher": null,
+          "trigger": "PermissionDenied"
+        },
+        {
+          "command": "bash /fake/hook.sh grok subagent-start",
+          "event": "subagent-start",
+          "matcher": null,
+          "trigger": "SubagentStart"
+        },
+        {
+          "command": "bash /fake/hook.sh grok subagent-stop",
+          "event": "subagent-stop",
+          "matcher": null,
+          "trigger": "SubagentStop"
+        },
+        {
+          "command": "bash /fake/hook.sh grok activity-log",
+          "event": "activity-log",
+          "matcher": null,
+          "trigger": "PostToolUse"
+        }
+      ],
+      "snippet": {
+        "hooks": {
+          "Notification": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok notification",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "PermissionDenied": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok permission-denied",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "PostToolUse": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok activity-log",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "SessionEnd": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok session-end",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "SessionStart": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok session-start",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "Stop": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok stop",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "StopFailure": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok stop-failure",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "SubagentStart": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok subagent-start",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "SubagentStop": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok subagent-stop",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "UserPromptSubmit": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok user-prompt-submit",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ]
+        }
+      }
     }
   },
   "hook_script": "/fake/hook.sh",
@@ -915,7 +1135,7 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
 #[test]
 fn full_output_normalized_command_matches_snippet_command() {
     let full = build_setup_output(FAKE_HOOK);
-    for agent in ["claude", "codex"] {
+    for agent in ["claude", "codex", "grok"] {
         let hooks = full
             .pointer(&format!("/agents/{}/hooks", agent))
             .and_then(Value::as_array)

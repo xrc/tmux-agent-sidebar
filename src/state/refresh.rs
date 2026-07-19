@@ -346,25 +346,35 @@ impl AppState {
     }
 
     pub(crate) fn refresh_activity_log(&mut self) {
-        let Some(ref pane_id) = self.focus_state.focused_pane_id else {
+        // Prefer the selected agent row when the sidebar has focus so j/k
+        // (or clicking a row) shows that pane's Activity log. Otherwise
+        // follow the tmux-active pane (the agent the user is working in).
+        let pane_id = if self.focus_state.sidebar_focused {
+            self.selected_pane()
+                .map(|p| p.pane_id.clone())
+                .or_else(|| self.focus_state.focused_pane_id.clone())
+        } else {
+            self.focus_state.focused_pane_id.clone()
+        };
+        let Some(pane_id) = pane_id else {
             self.activity.entries.clear();
             self.activity.log_cache = None;
             return;
         };
-        let current_mtime = activity::log_mtime(pane_id);
+        let current_mtime = activity::log_mtime(&pane_id);
         if let (Some(mtime), Some((cached_id, cached_mtime))) =
             (current_mtime, self.activity.log_cache.as_ref())
-            && cached_id == pane_id
+            && cached_id == &pane_id
             && *cached_mtime == mtime
         {
             return;
         }
         // Task-reset markers are internal bookkeeping for parse_task_progress;
         // they should never appear in the user-facing Activity tab.
-        let mut entries = activity::read_activity_log(pane_id, self.activity.max_entries);
+        let mut entries = activity::read_activity_log(&pane_id, self.activity.max_entries);
         entries.retain(|e| e.tool != activity::TASK_RESET_MARKER);
         self.activity.entries = entries;
-        self.activity.log_cache = current_mtime.map(|m| (pane_id.clone(), m));
+        self.activity.log_cache = current_mtime.map(|m| (pane_id, m));
     }
 }
 

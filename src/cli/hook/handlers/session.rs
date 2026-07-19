@@ -73,6 +73,14 @@ pub(in crate::cli::hook) fn on_session_end(
         return 0;
     }
 
+    // Grok can still receive a spurious SessionEnd from a foreign hook
+    // source (or a dual-registration race) while the process is alive.
+    // Never wipe a live Grok pane — the shell-fallback process sweep
+    // (and a later real SessionEnd after exit) will clean up.
+    if agent_name == crate::tmux::GROK_AGENT && grok_process_alive_in_pane(pane) {
+        return 0;
+    }
+
     // Noteworthy terminations (forced logout, bypass-permissions revoked) get
     // a desktop notification so the user isn't left wondering why the pane
     // cleared. Routine reasons (`clear`, `resume`, `prompt_input_exit`,
@@ -93,6 +101,29 @@ pub(in crate::cli::hook) fn on_session_end(
     }
     run_session_end_teardown(pane);
     0
+}
+
+fn grok_process_alive_in_pane(pane: &str) -> bool {
+    use crate::process::ProcessSnapshot;
+    use crate::tmux::AgentType;
+
+    let Ok(output) = std::process::Command::new("tmux")
+        .args(["display-message", "-t", pane, "-p", "#{pane_pid}"])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let pid_str = String::from_utf8_lossy(&output.stdout);
+    let Ok(pid) = pid_str.trim().parse::<u32>() else {
+        return false;
+    };
+    let Some(snapshot) = ProcessSnapshot::scan() else {
+        return false;
+    };
+    snapshot.tree_has_agent(&[pid], &AgentType::Grok)
 }
 
 #[cfg(test)]

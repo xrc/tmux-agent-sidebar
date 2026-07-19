@@ -121,14 +121,31 @@ pub(crate) fn command_basename(command: &str) -> &str {
 }
 
 pub(crate) fn process_matches_agent(info: &ProcessInfo, agent_name: &str) -> bool {
-    if command_basename(&info.comm) == agent_name {
+    if command_matches_agent(&info.comm, agent_name) {
         return true;
     }
 
     let Some(command) = info.args.split_whitespace().next() else {
         return false;
     };
-    command_basename(command.trim_matches('"')) == agent_name
+    command_matches_agent(command.trim_matches('"'), agent_name)
+}
+
+/// True when `command` (comm or argv0) names this agent.
+///
+/// Grok's macOS/Windows builds ship platform-suffixed binaries
+/// (`grok-macos-aarc`, `grok-macos-aarch64`, …). Exact equality against
+/// `"grok"` would miss them and the sidebar's shell-fallback sweep would
+/// treat a live Grok pane as dead — clearing `@pane_agent` mid-session.
+fn command_matches_agent(command: &str, agent_name: &str) -> bool {
+    let base = command_basename(command);
+    if base == agent_name {
+        return true;
+    }
+    if agent_name == crate::tmux::GROK_AGENT {
+        return base == "grok" || base.starts_with("grok-");
+    }
+    false
 }
 
 #[cfg(test)]
@@ -193,6 +210,39 @@ mod tests {
                 args: "/usr/local/bin/not-opencode".to_string(),
             },
             "opencode",
+        ));
+    }
+
+    #[test]
+    fn process_matches_grok_platform_suffixed_binary() {
+        assert!(process_matches_agent(
+            &ProcessInfo {
+                comm: "grok-macos-aarc".to_string(),
+                args: "/Users/xrc/.grok/bin/grok-macos-aarc".to_string(),
+            },
+            "grok",
+        ));
+        assert!(process_matches_agent(
+            &ProcessInfo {
+                comm: "grok".to_string(),
+                args: "grok --minimal".to_string(),
+            },
+            "grok",
+        ));
+        assert!(!process_matches_agent(
+            &ProcessInfo {
+                comm: "grok-unrelated-tool".to_string(),
+                args: "something".to_string(),
+            },
+            "claude",
+        ));
+        // Prefix match is only for the grok agent label.
+        assert!(!process_matches_agent(
+            &ProcessInfo {
+                comm: "grok-macos-aarc".to_string(),
+                args: "/Users/xrc/.grok/bin/grok-macos-aarc".to_string(),
+            },
+            "codex",
         ));
     }
 }
