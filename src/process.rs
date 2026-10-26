@@ -137,13 +137,20 @@ pub(crate) fn process_matches_agent(info: &ProcessInfo, agent_name: &str) -> boo
 /// (`grok-macos-aarc`, `grok-macos-aarch64`, …). Exact equality against
 /// `"grok"` would miss them and the sidebar's shell-fallback sweep would
 /// treat a live Grok pane as dead — clearing `@pane_agent` mid-session.
+///
+/// Dev / cargo builds of Grok Build produce `xai-grok-pager` (the pager
+/// crate binary). Match that too, otherwise idle sweeps wipe the row a few
+/// seconds after the last hook while the process is still running.
 fn command_matches_agent(command: &str, agent_name: &str) -> bool {
     let base = command_basename(command);
     if base == agent_name {
         return true;
     }
     if agent_name == crate::tmux::GROK_AGENT {
-        return base == "grok" || base.starts_with("grok-");
+        return base == "grok"
+            || base.starts_with("grok-")
+            || base == "xai-grok-pager"
+            || base.starts_with("xai-grok-pager");
     }
     false
 }
@@ -243,6 +250,26 @@ mod tests {
                 args: "/Users/xrc/.grok/bin/grok-macos-aarc".to_string(),
             },
             "codex",
+        ));
+    }
+
+    #[test]
+    fn process_matches_grok_dev_pager_binary() {
+        assert!(process_matches_agent(
+            &ProcessInfo {
+                comm: "xai-grok-pager".to_string(),
+                args: "/Users/xrc/src/github/xrc/grok-build/target/debug/xai-grok-pager"
+                    .to_string(),
+            },
+            "grok",
+        ));
+        // Not a Grok agent when matching another agent name.
+        assert!(!process_matches_agent(
+            &ProcessInfo {
+                comm: "xai-grok-pager".to_string(),
+                args: "xai-grok-pager".to_string(),
+            },
+            "claude",
         ));
     }
 }

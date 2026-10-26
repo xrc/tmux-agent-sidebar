@@ -10,11 +10,12 @@ pub struct GrokAdapter;
 
 impl GrokAdapter {
     /// Single source of truth for Grok Build TUI hook wiring. Verified against
-    /// Grok's lifecycle hook docs (`~/.grok/docs/user-guide/10-hooks.md`).
+    /// Grok's lifecycle hook docs (`~/.grok/docs/user-guide/10-hooks.md`) and
+    /// the `feat/enriched-hooks` payloads (`agent`, `permissionMode`,
+    /// `CwdChanged`, `isBackgrounded`, task + worktree lifecycle).
     ///
-    /// Intentionally omits Claude-only events Grok does not document:
-    /// `CwdChanged`, `TaskCreated`/`TaskCompleted`, `TeammateIdle`, and
-    /// worktree create/remove.
+    /// Intentionally omits `TeammateIdle` (Claude-only) and compaction /
+    /// pre-tool events the sidebar does not surface.
     ///
     /// Payload field names prefer Grok's camelCase envelope (`sessionId`,
     /// `toolName`, …) and fall back to Claude-style snake_case so fixtures
@@ -56,6 +57,11 @@ impl GrokAdapter {
             kind: AgentEventKind::PermissionDenied,
         },
         HookRegistration {
+            trigger: "CwdChanged",
+            matcher: None,
+            kind: AgentEventKind::CwdChanged,
+        },
+        HookRegistration {
             trigger: "SubagentStart",
             matcher: None,
             kind: AgentEventKind::SubagentStart,
@@ -71,6 +77,26 @@ impl GrokAdapter {
             trigger: "PostToolUse",
             matcher: None,
             kind: AgentEventKind::ActivityLog,
+        },
+        HookRegistration {
+            trigger: "TaskCreated",
+            matcher: None,
+            kind: AgentEventKind::TaskCreated,
+        },
+        HookRegistration {
+            trigger: "TaskCompleted",
+            matcher: None,
+            kind: AgentEventKind::TaskCompleted,
+        },
+        HookRegistration {
+            trigger: "WorktreeCreate",
+            matcher: None,
+            kind: AgentEventKind::WorktreeCreate,
+        },
+        HookRegistration {
+            trigger: "WorktreeRemove",
+            matcher: None,
+            kind: AgentEventKind::WorktreeRemove,
         },
     ];
 }
@@ -117,6 +143,9 @@ fn normalize_tool_name(raw: &str) -> String {
 
 /// Copy common Grok input keys onto the snake_case names the label
 /// extractor expects. Keys are added alongside originals.
+///
+/// For Bash, also map Grok's `background` bool onto `run_in_background`
+/// so the shared activity handler can set `@pane_bg_cmd`.
 fn normalize_tool_input(tool_name: &str, input: Value) -> Value {
     let Value::Object(mut map) = input else {
         return input;
@@ -129,10 +158,44 @@ fn normalize_tool_input(tool_name: &str, input: Value) -> Value {
             ("filePath", "file_path"),
         ],
         "Grep" => &[("pattern", "pattern"), ("path", "path")],
+        "Bash" => &[
+            ("background", "run_in_background"),
+            ("runInBackground", "run_in_background"),
+        ],
         _ => &[],
     };
     copy_keys(&mut map, rewrites);
     Value::Object(map)
+}
+
+/// True when PostToolUse payload marks the tool as backgrounded (envelope
+/// `isBackgrounded`) or when the tool input already requests background.
+fn payload_is_backgrounded(input: &Value) -> bool {
+    for key in ["isBackgrounded", "is_backgrounded"] {
+        if input.get(key).and_then(|v| v.as_bool()) == Some(true) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ensure activity-log consumers see `run_in_background: true` when Grok
+/// reports backgrounding via the envelope flag (not only tool input).
+fn inject_background_flag(mut tool_input: Value) -> Value {
+    match &mut tool_input {
+        Value::Object(map) => {
+            map.insert("run_in_background".into(), Value::Bool(true));
+        }
+        other => {
+            let mut map = Map::new();
+            map.insert("run_in_background".into(), Value::Bool(true));
+            if !other.is_null() {
+                map.insert("_original".into(), other.clone());
+            }
+            return Value::Object(map);
+        }
+    }
+    tool_input
 }
 
 fn copy_keys(map: &mut Map<String, Value>, pairs: &[(&str, &str)]) {
@@ -249,6 +312,14 @@ impl EventAdapter for GrokAdapter {
                 agent_id: optional_field(input, "agentId", "agent_id"),
                 session_id: optional_field(input, "sessionId", "session_id"),
             }),
+            "cwd-changed" => Some(AgentEvent::CwdChanged {
+                // New path is envelope top-level `cwd`; `previousCwd` is
+                // informational only for now.
+                cwd: field(input, "cwd", "cwd").into(),
+                worktree: None,
+                agent_id: optional_field(input, "agentId", "agent_id"),
+                session_id: optional_field(input, "sessionId", "session_id"),
+            }),
             "subagent-start" => {
                 let agent_type = first_nonempty(
                     input,
@@ -262,7 +333,8 @@ impl EventAdapter for GrokAdapter {
                 }
                 Some(AgentEvent::SubagentStart {
                     agent_type: agent_type.into(),
-                    agent_id: optional_field(input, "agentId", "agent_id"),
+                    agent_id: optional_field(input, "subagentId", "subagent_id")
+                        .or_else(|| optional_field(input, "agentId", "agent_id")),
                 })
             }
             "subagent-stop" => {
@@ -281,11 +353,13 @@ impl EventAdapter for GrokAdapter {
                     &[
                         ("lastAssistantMessage", "last_assistant_message"),
                         ("lastMessage", "last_message"),
+                        ("description", "description"),
                     ],
                 );
                 Some(AgentEvent::SubagentStop {
                     agent_type: agent_type.into(),
-                    agent_id: optional_field(input, "agentId", "agent_id"),
+                    agent_id: optional_field(input, "subagentId", "subagent_id")
+                        .or_else(|| optional_field(input, "agentId", "agent_id")),
                     last_message: last_message.into(),
                     transcript_path: field(input, "agentTranscriptPath", "agent_transcript_path")
                         .into(),
@@ -306,14 +380,36 @@ impl EventAdapter for GrokAdapter {
                 } else {
                     value_field(input, "toolResponse", "tool_response")
                 };
-                let tool_input =
+                let mut tool_input =
                     normalize_tool_input(&tool_name, value_field(input, "toolInput", "tool_input"));
+                // Grok PostToolUse always includes `isBackgrounded`. Fold it
+                // into tool input so the shared activity handler can set
+                // `@pane_bg_cmd` without agent-specific branches.
+                if payload_is_backgrounded(input) {
+                    tool_input = inject_background_flag(tool_input);
+                }
                 Some(AgentEvent::ActivityLog {
                     tool_name,
                     tool_input,
                     tool_response,
                 })
             }
+            "task-created" => Some(AgentEvent::TaskCreated {
+                task_id: field(input, "taskId", "task_id").into(),
+                task_subject: field(input, "taskSubject", "task_subject").into(),
+            }),
+            "task-completed" => Some(AgentEvent::TaskCompleted {
+                task_id: field(input, "taskId", "task_id").into(),
+                task_subject: field(input, "taskSubject", "task_subject").into(),
+            }),
+            "worktree-create" => Some(AgentEvent::WorktreeCreate),
+            "worktree-remove" => Some(AgentEvent::WorktreeRemove {
+                worktree_path: first_nonempty(
+                    input,
+                    &[("path", "path"), ("worktreePath", "worktree_path")],
+                )
+                .into(),
+            }),
             _ => None,
         }
     }
@@ -608,9 +704,156 @@ mod tests {
     }
 
     #[test]
+    fn cwd_changed_uses_envelope_cwd() {
+        let adapter = GrokAdapter;
+        let event = adapter
+            .parse(
+                "cwd-changed",
+                &json!({
+                    "cwd": "/new/path",
+                    "previousCwd": "/old/path",
+                    "sessionId": "s-cwd",
+                    "agent": "grok",
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            event,
+            AgentEvent::CwdChanged {
+                cwd: "/new/path".into(),
+                worktree: None,
+                agent_id: None,
+                session_id: Some("s-cwd".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn task_lifecycle_camel_case() {
+        let adapter = GrokAdapter;
+        let created = adapter
+            .parse(
+                "task-created",
+                &json!({ "taskId": "t1", "taskSubject": "build" }),
+            )
+            .unwrap();
+        assert_eq!(
+            created,
+            AgentEvent::TaskCreated {
+                task_id: "t1".into(),
+                task_subject: "build".into(),
+            }
+        );
+        let completed = adapter
+            .parse(
+                "task-completed",
+                &json!({ "taskId": "t1", "taskSubject": "build", "exitCode": 0 }),
+            )
+            .unwrap();
+        assert_eq!(
+            completed,
+            AgentEvent::TaskCompleted {
+                task_id: "t1".into(),
+                task_subject: "build".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn worktree_lifecycle() {
+        let adapter = GrokAdapter;
+        assert_eq!(
+            adapter.parse("worktree-create", &json!({ "path": "/wt" })),
+            Some(AgentEvent::WorktreeCreate)
+        );
+        assert_eq!(
+            adapter.parse(
+                "worktree-remove",
+                &json!({ "path": "/wt", "sessionId": "s" })
+            ),
+            Some(AgentEvent::WorktreeRemove {
+                worktree_path: "/wt".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn activity_log_injects_run_in_background_from_is_backgrounded() {
+        let adapter = GrokAdapter;
+        let event = adapter
+            .parse(
+                "activity-log",
+                &json!({
+                    "toolName": "run_terminal_command",
+                    "toolInput": { "command": "npm run dev" },
+                    "toolResult": { "stdout": "started" },
+                    "isBackgrounded": true,
+                    "durationMs": 12,
+                }),
+            )
+            .unwrap();
+        match event {
+            AgentEvent::ActivityLog {
+                tool_name,
+                tool_input,
+                ..
+            } => {
+                assert_eq!(tool_name, "Bash");
+                assert_eq!(tool_input["command"], "npm run dev");
+                assert_eq!(tool_input["run_in_background"], true);
+            }
+            other => panic!("expected ActivityLog, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn activity_log_maps_background_tool_input_flag() {
+        let adapter = GrokAdapter;
+        let event = adapter
+            .parse(
+                "activity-log",
+                &json!({
+                    "toolName": "run_terminal_command",
+                    "toolInput": { "command": "sleep 99", "background": true },
+                    "isBackgrounded": false,
+                }),
+            )
+            .unwrap();
+        match event {
+            AgentEvent::ActivityLog { tool_input, .. } => {
+                assert_eq!(tool_input["run_in_background"], true);
+                assert_eq!(tool_input["background"], true);
+            }
+            other => panic!("expected ActivityLog, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn subagent_prefers_subagent_id() {
+        let adapter = GrokAdapter;
+        let event = adapter
+            .parse(
+                "subagent-start",
+                &json!({
+                    "subagentType": "explore",
+                    "subagentId": "sub-9",
+                    "agentId": "ignored",
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            event,
+            AgentEvent::SubagentStart {
+                agent_type: "explore".into(),
+                agent_id: Some("sub-9".into()),
+            }
+        );
+    }
+
+    #[test]
     fn unknown_event_returns_none() {
         let adapter = GrokAdapter;
-        assert!(adapter.parse("cwd-changed", &json!({})).is_none());
-        assert!(adapter.parse("task-created", &json!({})).is_none());
+        assert!(adapter.parse("teammate-idle", &json!({})).is_none());
+        assert!(adapter.parse("pre-tool-use", &json!({})).is_none());
     }
 }

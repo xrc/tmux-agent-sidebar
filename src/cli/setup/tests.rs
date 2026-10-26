@@ -994,6 +994,12 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
           "trigger": "PermissionDenied"
         },
         {
+          "command": "bash /fake/hook.sh grok cwd-changed",
+          "event": "cwd-changed",
+          "matcher": null,
+          "trigger": "CwdChanged"
+        },
+        {
           "command": "bash /fake/hook.sh grok subagent-start",
           "event": "subagent-start",
           "matcher": null,
@@ -1010,10 +1016,45 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
           "event": "activity-log",
           "matcher": null,
           "trigger": "PostToolUse"
+        },
+        {
+          "command": "bash /fake/hook.sh grok task-created",
+          "event": "task-created",
+          "matcher": null,
+          "trigger": "TaskCreated"
+        },
+        {
+          "command": "bash /fake/hook.sh grok task-completed",
+          "event": "task-completed",
+          "matcher": null,
+          "trigger": "TaskCompleted"
+        },
+        {
+          "command": "bash /fake/hook.sh grok worktree-create",
+          "event": "worktree-create",
+          "matcher": null,
+          "trigger": "WorktreeCreate"
+        },
+        {
+          "command": "bash /fake/hook.sh grok worktree-remove",
+          "event": "worktree-remove",
+          "matcher": null,
+          "trigger": "WorktreeRemove"
         }
       ],
       "snippet": {
         "hooks": {
+          "CwdChanged": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok cwd-changed",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
           "Notification": [
             {
               "hooks": [
@@ -1113,11 +1154,55 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
               "matcher": ""
             }
           ],
+          "TaskCompleted": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok task-completed",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "TaskCreated": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok task-created",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
           "UserPromptSubmit": [
             {
               "hooks": [
                 {
                   "command": "bash /fake/hook.sh grok user-prompt-submit",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "WorktreeCreate": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok worktree-create",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "WorktreeRemove": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh grok worktree-remove",
                   "type": "command"
                 }
               ],

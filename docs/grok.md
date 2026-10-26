@@ -1,7 +1,10 @@
 # Grok CLI Support
 
-Status: **working (v1)** on this fork. The sidebar tracks Grok Build TUI
-panes via lifecycle hooks, same pattern as Claude Code / Codex / OpenCode.
+Status: **working (v1 + enriched hooks)** on this fork. The sidebar tracks
+Grok Build TUI panes via lifecycle hooks, same pattern as Claude Code /
+Codex / OpenCode. Branch **`grok-fork-adapter`** consumes Grok's
+`feat/enriched-hooks` payloads (`CwdChanged`, tasks, `isBackgrounded`,
+worktree events).
 
 Upstream Grok hook reference (local install):
 `~/.grok/docs/user-guide/10-hooks.md`.
@@ -18,7 +21,7 @@ Example clone (Grok adapter work):
 git clone git@github.com:xrc/tmux-agent-sidebar.git
 cd tmux-agent-sidebar
 # browse: https://github.com/xrc/tmux-agent-sidebar
-git checkout feat/grok-adapter   # or your working branch
+git checkout grok-fork-adapter   # or feat/grok-upstream-adapter for base v1
 make install-grok                # link TPM → fork, build, install, write hooks
 ```
 
@@ -26,7 +29,7 @@ If you already have a checkout:
 
 ```bash
 cd <path-to-this-fork>
-git checkout feat/grok-adapter
+git checkout grok-fork-adapter
 make install-grok
 ```
 
@@ -46,23 +49,25 @@ Then:
 | Prompt + response preview | ✓ | UserPromptSubmit / Stop |
 | Waiting + permission | ✓ | Notification, PermissionDenied |
 | Activity log | ✓ | PostToolUse → normalized tool names |
-| Subagents | ✓ | SubagentStart / SubagentStop |
+| Subagents | ✓ | SubagentStart / SubagentStop (`subagentId` / `subagentType`) |
 | Desktop notifications | ✓ | Shared Stop / Notification paths |
-| Permission badge | ✓ | When payload includes mode |
+| Permission badge | ✓ | Envelope `permissionMode` |
 | Git / elapsed time | ✓ | Pane cwd + existing git worker |
-| Task progress | — | No Grok task hooks |
-| Background shell badge | — | No bg-shell flag documented |
-| Worktree lifecycle hooks | — | Spawn flow only; no Worktree* hooks |
-| Mid-session CwdChanged | — | Not documented by Grok |
+| Task progress | ✓ | `TaskCreated` / `TaskCompleted` (`taskId`, `taskSubject`) |
+| Background shell badge | ✓ | PostToolUse `isBackgrounded` + tool `background` → `@pane_bg_cmd` |
+| Worktree lifecycle hooks | ✓ | `WorktreeCreate` / `WorktreeRemove` (Grok fire sites may lag) |
+| Mid-session CwdChanged | ✓ | Envelope `cwd` + optional `previousCwd` |
+| Agent identity | ✓ | Envelope `agent: "grok"`; hook path still forces label `grok` |
 
 Hook events wired in `GrokAdapter::HOOK_REGISTRATIONS`:
 
 `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Notification`, `Stop`,
-`StopFailure`, `PermissionDenied`, `SubagentStart`, `SubagentStop`,
-`PostToolUse` → activity-log.
+`StopFailure`, `PermissionDenied`, `CwdChanged`, `SubagentStart`,
+`SubagentStop`, `PostToolUse` → activity-log, `TaskCreated`,
+`TaskCompleted`, `WorktreeCreate`, `WorktreeRemove`.
 
-Not used: `PreToolUse`, `PreCompact` / `PostCompact`, Claude-only events
-(`CwdChanged`, `Task*`, `TeammateIdle`, worktree hooks).
+Not used: `PreToolUse`, `PostToolUseFailure`, `PreCompact` / `PostCompact`,
+Claude-only `TeammateIdle`.
 
 ---
 
@@ -168,12 +173,12 @@ git remote add upstream https://github.com/hiroppy/tmux-agent-sidebar.git
 ### Feature branch
 
 ```text
-feat/grok-adapter
+grok-fork-adapter
 ```
 
-Use a branch so Grok work is not mixed into local `main` until you want it.
-Pushing the fork’s `main` is fine for personal use; a branch is better for a
-PR to hiroppy.
+Forked from `feat/grok-upstream-adapter` to consume Grok `feat/enriched-hooks`
+payloads. Use a branch so Grok work is not mixed into local `main` until you
+want it. A branch is better for a PR to hiroppy.
 
 ### TPM → fork
 
@@ -190,13 +195,13 @@ Working tree must be **clean** (commit or stash first).
 
 ```bash
 cd <path-to-this-fork>
-git checkout feat/grok-adapter
+git checkout grok-fork-adapter
 git status                    # clean
 
 make update-main              # fetch hiroppy → merge into local main
 # make update-main PUSH_MAIN=1   # also push fork main
 
-git merge main                # still on feat/grok-adapter after update-main
+git merge main                # still on grok-fork-adapter after update-main
 make install-grok
 # restart sidebar
 ```
@@ -213,10 +218,10 @@ make install-grok
 ### PR to hiroppy (when ready)
 
 ```bash
-git checkout feat/grok-adapter
-git push -u origin feat/grok-adapter
+git checkout grok-fork-adapter
+git push -u origin grok-fork-adapter
 gh pr create --repo hiroppy/tmux-agent-sidebar
-# or open the compare URL on GitHub: <your-fork>:feat/grok-adapter → hiroppy:main
+# or open the compare URL on GitHub: <your-fork>:grok-fork-adapter → hiroppy:main
 ```
 
 ---
@@ -228,6 +233,8 @@ gh pr create --repo hiroppy/tmux-agent-sidebar
 3. Prompt → **running** → tools → **idle**.
 4. Activity tab shows tools for the selected Grok pane.
 5. Optional: `tmux show-options -p | rg pane_agent` in the Grok pane → `grok`.
+6. Enriched: mid-session `cd` updates cwd; `background: true` shell → status
+   **background** / `@pane_bg_cmd`; task hooks set attention when completed.
 
 ### Minimal test prompt
 
